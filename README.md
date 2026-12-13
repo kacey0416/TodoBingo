@@ -1,20 +1,11 @@
-# 빙고데이
+# TodoBingo
 
-**매일 새로운 빙고판으로, 오늘 할 일을 재미있게 해내 봅시다.**
+A small web app that turns your daily to-dos into a bingo board. You get a new board every day. Finish a task, mark its square, and try to complete a line before the day ends.
 
-빙고데이는 내가 하고 싶은 루틴과 할 일을 모아 하루 한 장의 빙고판으로 뽑아 주는 웹 앱입니다. 할 일을 하나 끝낼 때마다 칸에 도장을 찍고, 가로·세로·대각선 줄을 완성해 보세요. 매일 다른 판이 나오니 같은 할 일도 새롭게 느껴집니다.
+## How it works
 
-## 이렇게 사용해요
-
-1. **할 일 후보 고르기** — 기본 루틴 목록에서 마음에 드는 것을 가져오거나 직접 추가합니다. "물 2L 마시기", "30분 산책" 같은 작은 일이면 충분해요.
-2. **오늘의 빙고판 뽑기** — 3×3, 4×4, 5×5 중 크기를 고르고 판을 뽑습니다. 마음에 들지 않으면 시작 전에 한 번 더 뽑을 수 있어요.
-3. **하나씩 체크하기** — 할 일을 끝낼 때마다 해당 칸을 눌러 도장을 찍습니다. 잘못 눌렀다면 마감 전까지 언제든 되돌릴 수 있어요.
-4. **마감 후 결과 확인** — 내가 정한 마감 시각이 지나면 완성한 줄마다 1포인트가 쌓입니다. 한 줄 이상 완성한 날이 이어지면 연속 달성(스트릭)도 늘어나요.
-5. **기록 돌아보기 & 공유** — 지난 7일의 빙고판을 갤러리로 넘겨 보고, 마음에 드는 판은 이미지로 저장하거나 친구에게 공유할 수 있습니다.
-
-## 이런 점이 좋아요
-
-- 할 일 목록 대신 빙고판이라 부담 없이, 게임처럼 하루를 채울 수 있어요.
-- 마감 시각과 시간대를 내 생활 패턴에 맞게 정할 수 있어요.
-- 포인트와 스트릭으로 꾸준함이 눈에 보여요.
-- 라이트·다크 테마를 지원해요.
+1. **Set up your tasks.** The app starts you off with some everyday routines in four categories: Health, Life, Study and Hobby. You can edit, delete or move any of them, add your own, and create new categories.
+2. **Draw today's board.** Choose a 3×3, 4×4 or 5×5 board and draw. Tasks are picked at random from your list. You can draw twice a day. If you don't like the first board, you can redraw once, but the second board starts right away and can't be changed.
+3. **Mark squares as you go.** Tap a square when you finish that task. You can undo a mark any time before the deadline.
+4. **Check your results after the deadline.** Each completed row, column or diagonal is worth 1 point. Complete at least one line each day to keep your streak going. You set the deadline and time zone yourself.
+5. **Look back and share.** The Records page shows your streak, total points and past boards. You can save any board as an image or share it.
