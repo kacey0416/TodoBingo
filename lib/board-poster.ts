@@ -7,6 +7,7 @@ export const posterCellFont = 'Inter, Pretendard, "Apple SD Gothic Neo", "Noto S
 export const paperGrain = '/textures/paper-grain.png';
 export const stampSize = 1.27;
 export function stampScale(stamp: Stamp) {
+  if (stamp === 'round') return .94;
   return stamp === 'smile' ? .92 : 1;
 }
 export const stampMasks: Record<Stamp, string> = {

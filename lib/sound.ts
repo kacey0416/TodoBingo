@@ -65,7 +65,8 @@ export async function playSound(effect: BoardSound) {
     const gain = context.createGain();
     source.buffer = buffer;
     source.playbackRate.value = effect === 'erase' ? 1 : .98 + Math.random() * .04;
-    gain.gain.value = .55;
+    // Preserve the selected stamp preview's level and keep rubbing quieter.
+    gain.gain.value = effect === 'stamp' ? 1 : .1848;
     source.connect(gain);
     gain.connect(context.destination);
     playing = { source, gain };
