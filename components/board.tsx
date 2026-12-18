@@ -1,11 +1,15 @@
 'use client';
 
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import Image from 'next/image';
 import { Download, Link2, Share2, Ticket, X } from 'lucide-react';
 import { displayDate, remaining } from '@/lib/client';
-import { linesFor, sizes, type Board, type BoardColors, type Size, type Snapshot } from '@/lib/model';
+import { defaultBoardColors, posterPalette, stampMasks, stampPigments, stampScale } from '@/lib/board-poster';
+import { linesFor, sizes, stamps, type Board, type BoardColors, type Size, type Snapshot, type Stamp } from '@/lib/model';
 import { downloadImage, kakaoSdk, makeImage, sendKakao } from '@/lib/share-image';
+import { playSound, prepareSound } from '@/lib/sound';
 import { BoardPoster } from './board-poster';
+import type { ErasingStamp } from './erase-ink';
 import { Heading, message, Tilt, useIndicator } from './ui';
 
 function BoardSharing({ board, colors, kakaoKey, notify }: { board: Board; colors?: BoardColors; kakaoKey: string | null; notify: (text: string) => void }) {
@@ -106,10 +110,106 @@ function MiniGrid({ size, replay }: { size: Size; replay: boolean }) {
   </span>;
 }
 
+const stampNames: Record<Stamp, string> = { star: '뾰족별', smile: '스마일리', round: '동그라미', flower: '꽃' };
+const stampPhotos: Record<Stamp, string> = {
+  star: '/stamps/burgundy-square.png',
+  smile: '/stamps/black-brass-wide.png',
+  round: '/stamps/cobalt-maple.png',
+  flower: '/stamps/beech-round.png',
+};
+const stampKey = 'bingo-stamp';
+type Tool = Stamp | 'eraser';
+const eraserCrumbs = Array.from({ length: 7 }, (_, index) => ({
+  '--c': index,
+  left: 4 + index * 5.4,
+  bottom: index * 5 % 11,
+  width: 3 + index % 3 * 1.4,
+  height: 2 + index % 2 * 1.2,
+}) as CSSProperties);
+
+/** The chosen tool. Only stamps are remembered, so a reload never starts with the eraser in hand. */
+function useTool() {
+  const [tool, setTool] = useState<Tool>('round');
+  useEffect(() => {
+    const saved = window.localStorage.getItem(stampKey);
+    if (stamps.includes(saved as Stamp)) setTool(saved as Stamp);
+  }, []);
+  const choose = (value: Tool) => {
+    setTool(value);
+    if (value === 'eraser') return;
+    try { window.localStorage.setItem(stampKey, value); } catch { /* private mode: keep it for this visit only */ }
+  };
+  return [tool, choose] as const;
+}
+
+function StampTray({ tool, onTool, colors = defaultBoardColors, disabled }: { tool: Tool; onTool: (tool: Tool) => void; colors?: BoardColors; disabled?: boolean }) {
+  const ink = stampPigments(colors.stamp, posterPalette(colors).label).regular.color;
+  return <div className="stamp-tray-wrap">
+    <div className="stamp-tray" role="group" aria-label="도장과 지우개" style={{ '--ink': ink } as CSSProperties}>
+      {stamps.map((value) => <button key={value} type="button" className="stamp-tool" data-stamp={value} aria-label={`${stampNames[value]} 도장`} aria-pressed={tool === value} disabled={disabled} onClick={() => onTool(value)}>
+        <span className="stamp-floor" aria-hidden="true">
+          <span className="stamp-print" style={{
+            maskImage: `url("${stampMasks[value]}")`,
+            width: 54 * stampScale(value),
+            height: 54 * stampScale(value),
+            marginLeft: -27 * stampScale(value),
+          }} />
+          <span className="stamp-shadow" />
+          <Image className="stamp-body" src={stampPhotos[value]} alt="" width={64} height={96} draggable={false} />
+        </span>
+        <span className="stamp-name">{stampNames[value]}</span>
+      </button>)}
+      <button type="button" className="stamp-tool eraser-tool" data-stamp="eraser" aria-label="지우개" aria-pressed={tool === 'eraser'} disabled={disabled} onClick={() => onTool('eraser')}>
+        <span className="stamp-floor" aria-hidden="true">
+          <span className="eraser-crumbs">{eraserCrumbs.map((crumb, index) => <span key={index} style={crumb} />)}</span>
+          <span className="stamp-shadow" />
+          <Image className="stamp-body" src="/stamps/eraser.png" alt="" width={64} height={96} draggable={false} />
+        </span>
+        <span className="stamp-name">지우개</span>
+      </button>
+    </div>
+    <p className="stamp-hint">{tool === 'eraser' ? '지울 칸을 눌러 주세요.' : '도장을 고르고 칸을 눌러 찍어요.'}</p>
+  </div>;
+}
+
 function BoardPanel({ board, busy, colors, kakaoKey, onCheck, notify }: {
   board: Board; busy?: boolean; colors?: BoardColors; kakaoKey: string | null;
-  onCheck?: (index: number, checked: boolean) => void; notify: (text: string) => void;
+  onCheck?: (index: number, checked: boolean, stamp: Stamp) => Promise<boolean>; notify: (text: string) => void;
 }) {
+  const [tool, setTool] = useTool();
+  const [erasing, setErasing] = useState<ErasingStamp | null>(null);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const finishErasing = useCallback(() => setErasing(null), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const removal = erasing?.date === board.date ? erasing : null;
+  const locked = busy || Boolean(removal);
+  // Tapping a cell never toggles: stamps only stamp empty cells and only the eraser removes a stamp.
+  const tap = async (index: number) => {
+    if (!onCheck || locked || inFlight.current) return;
+    const cell = board.cells[index];
+    const erasing = tool === 'eraser';
+    if (erasing && !cell.checked) return;
+    if (!erasing && cell.checked) { notify('이미 찍힌 칸이에요. 지우개로 지운 뒤 다시 찍을 수 있어요.'); return; }
+    prepareSound();
+    inFlight.current = true;
+    if (erasing) setErasing({ date: board.date, index, cell: { ...cell }, phase: 'pending' });
+    try {
+      const changed = await onCheck(index, !erasing, erasing ? cell.stamp ?? 'round' : tool);
+      if (!mounted.current) return;
+      if (changed) {
+        if (erasing) setErasing(previous => previous && ({ ...previous, phase: 'rubbing' }));
+        void playSound(erasing ? 'erase' : 'stamp');
+      } else if (erasing) finishErasing();
+    } catch (error) {
+      if (mounted.current) { finishErasing(); notify(message(error)); }
+    } finally {
+      inFlight.current = false;
+    }
+  };
   const checked = board.cells.filter((cell) => cell.checked).length;
   const lines = linesFor(board.size, board.cells).length;
   return <>
@@ -118,16 +218,17 @@ function BoardPanel({ board, busy, colors, kakaoKey, onCheck, notify }: {
       <span className="progress-track" aria-hidden="true"><span style={{ transform: `scaleX(${checked / board.cells.length})` }} /></span>
       <span>빙고 {lines}줄</span>
     </div>}
-    <div className="board-stage" data-status={board.status}>
-      {onCheck ? <BoardPoster board={board} colors={colors} onCheck={onCheck} disabled={busy} /> : <Tilt max={5}><BoardPoster board={board} colors={colors} /></Tilt>}
+    <div className="board-stage" data-status={board.status} data-tool={onCheck ? tool : undefined}>
+      {onCheck ? <BoardPoster board={board} colors={colors} onCheck={(index) => void tap(index)} disabled={locked} erasing={removal} onEraseComplete={finishErasing} /> : <Tilt max={5}><BoardPoster board={board} colors={colors} /></Tilt>}
     </div>
+    {onCheck && <StampTray tool={tool} onTool={setTool} colors={colors} disabled={locked} />}
     {board.status !== 'preview' && <BoardSharing board={board} colors={colors} kakaoKey={kakaoKey} notify={notify} />}
   </>;
 }
 
 export function TodayPage({ snapshot, elapsed, busy, selectedSize, selectSize, onDraw, onStart, onCheck, onCandidates, kakaoKey, notify }: {
   snapshot: Snapshot; elapsed: number; busy: boolean; selectedSize: Size; selectSize: (size: Size) => void;
-  onDraw: () => void; onStart: () => void; onCheck: (index: number, checked: boolean) => void;
+  onDraw: () => void; onStart: () => void; onCheck: (index: number, checked: boolean, stamp: Stamp) => Promise<boolean>;
   onCandidates: () => void; kakaoKey: string | null; notify: (text: string) => void;
 }) {
   const { board, today } = snapshot;
@@ -166,7 +267,7 @@ export function TodayPage({ snapshot, elapsed, busy, selectedSize, selectSize, o
   </main>;
 }
 
-export function LinkedBoardPage({ board, error, colors, kakaoKey, busy, onCheck, notify }: { board: Board | null; error: string; colors?: BoardColors; kakaoKey: string | null; busy: boolean; onCheck: (cell: number, value: boolean) => void; notify: (text: string) => void }) {
+export function LinkedBoardPage({ board, error, colors, kakaoKey, busy, onCheck, notify }: { board: Board | null; error: string; colors?: BoardColors; kakaoKey: string | null; busy: boolean; onCheck: (cell: number, value: boolean, stamp: Stamp) => Promise<boolean>; notify: (text: string) => void }) {
   return <main className="view narrow-view">
     <Heading title={board?.status === 'closed' ? '마감된 빙고판' : '내 빙고판'} />
     <section className="today-board">

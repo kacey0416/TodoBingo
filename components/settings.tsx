@@ -1,11 +1,12 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import { Check, ChevronDown, LogOut, TriangleAlert } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Check, ChevronDown, LogOut, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
 import { defaultBoardColors, sameBoardColors, sampleBoard } from '@/lib/board-poster';
 import { api, displayDate } from '@/lib/client';
 import type { BoardColors, ClockSettings, Snapshot, Theme } from '@/lib/model';
 import { BoardPoster } from './board-poster';
+import { setSoundEnabled, soundEnabled } from '@/lib/sound';
 import { Heading, message } from './ui';
 
 const zones: Record<string, string> = {
@@ -116,6 +117,26 @@ function BoardColorEditor({ date, savedColors, onSave }: { date: string; savedCo
   </section>;
 }
 
+function SoundSettings() {
+  const [enabled, setEnabled] = useState(true);
+  useEffect(() => {
+    const sync = () => setEnabled(soundEnabled());
+    sync();
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  return <section className="settings-card sound-settings">
+    <div><h2 id="sound-heading">효과음</h2><p className="form-note" id="sound-note">도장을 찍고 지울 때 소리가 나요. 이 기기에 저장돼요.</p></div>
+    <button className="chip" type="button" role="switch" aria-labelledby="sound-heading" aria-describedby="sound-note" aria-checked={enabled} onClick={() => {
+      setSoundEnabled(!enabled);
+      setEnabled(!enabled);
+    }}>
+      {enabled ? <Volume2 size={17} aria-hidden="true" /> : <VolumeX size={17} aria-hidden="true" />}
+      {enabled ? '켜짐' : '꺼짐'}
+    </button>
+  </section>;
+}
+
 export function SettingsPage({ snapshot, email, onTheme, onBoardColors, onRefresh, onLogout }: {
   snapshot: Snapshot; email: string; onTheme: (theme: Theme) => Promise<void>; onBoardColors: (colors: BoardColors | null) => Promise<void>;
   onRefresh: () => Promise<unknown>; onLogout: () => Promise<void>;
@@ -142,6 +163,7 @@ export function SettingsPage({ snapshot, email, onTheme, onBoardColors, onRefres
       </button>)}</div>
       {error && <p className="inline-error" role="alert">{error}</p>}
     </section>
+    <SoundSettings />
     <section className="settings-card account-card"><div><h2>계정</h2><p className="muted">{email}</p></div><button className="button outline" onClick={() => void onLogout()}><LogOut size={17} /> 로그아웃</button></section>
   </main>;
 }

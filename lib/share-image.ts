@@ -1,4 +1,4 @@
-import { defaultBoardColors, paperGrain, posterCellFont, posterDate, posterGeometry, posterPalette, posterTitleFont, stampImpression, stampMatte, stampPigment, stampSize } from './board-poster';
+import { defaultBoardColors, paperGrain, posterCellFont, posterDate, posterGeometry, posterPalette, posterTitleFont, stampImpression, stampPigments, stampSize } from './board-poster';
 import { displayDate } from './client';
 import type { Board, BoardColors } from './model';
 
@@ -18,7 +18,8 @@ function loadTexture(url: string) {
   return loading;
 }
 
-function tintStamp(matte: HTMLImageElement, color: string) {
+async function tintStamp(mask: string, color: string) {
+  const matte = await loadTexture(mask);
   const ink = document.createElement('canvas');
   ink.width = matte.naturalWidth;
   ink.height = matte.naturalHeight;
@@ -44,10 +45,27 @@ function wrapped(context: CanvasRenderingContext2D, title: string, width: number
   return lines;
 }
 
+function loadImpressions(board: Board, pigments: ReturnType<typeof stampPigments>) {
+  const inks = new Map<string, Promise<HTMLCanvasElement>>();
+  return Promise.all(board.cells.map(async (cell, index) => {
+    if (!cell.checked) return null;
+    const print = stampImpression(index, cell, board.size);
+    const key = `${print.mask}:${print.tone}`;
+    let ink = inks.get(key);
+    if (!ink) {
+      ink = tintStamp(print.mask, pigments[print.tone].color);
+      inks.set(key, ink);
+    }
+    return { ...print, ink: await ink };
+  }));
+}
+
 export async function makeImage(board: Board, colors: BoardColors = defaultBoardColors): Promise<Blob> {
-  const [grain, matte] = await Promise.all([
+  const palette = posterPalette(colors);
+  const pigments = stampPigments(colors.stamp, palette.label);
+  const [grain, impressions] = await Promise.all([
     loadTexture(paperGrain),
-    board.cells.some(({ checked }) => checked) ? loadTexture(stampMatte) : null,
+    loadImpressions(board, pigments),
     document.fonts.load(`400 100px ${posterTitleFont}`, 'BINGO'),
     document.fonts.ready,
   ]);
@@ -55,7 +73,6 @@ export async function makeImage(board: Board, colors: BoardColors = defaultBoard
   canvas.width = canvas.height = 1200;
   const context = canvas.getContext('2d');
   if (!context) throw new Error('이미지를 생성할 수 없어요.');
-  const palette = posterPalette(colors);
   const { inset, header, footer, gap } = posterGeometry;
   const width = 1200 / (header + 1 - 2 * inset + footer);
   const side = width * (1 - 2 * inset);
@@ -111,24 +128,21 @@ export async function makeImage(board: Board, colors: BoardColors = defaultBoard
     textLines.forEach((line, i) => context.fillText(line, x + cellSide / 2, y + cellSide / 2 + (i - (textLines.length - 1) / 2) * size * 1.21));
   });
 
-  if (matte) {
-    const pigment = stampPigment(colors.stamp, palette.label);
-    const ink = tintStamp(matte, pigment.color);
-    const diameter = stampSize * cellSide;
-    context.globalAlpha = pigment.opacity;
-    context.globalCompositeOperation = 'multiply';
-    board.cells.forEach((cell, index) => {
-      if (!cell.checked) return;
-      const { x, y, angle } = stampImpression(index);
-      const centerX = origin + (index % board.size) * (cellSide + spacing) + cellSide / 2;
-      const centerY = top + Math.floor(index / board.size) * (cellSide + spacing) + cellSide / 2;
-      context.save();
-      context.translate(centerX + x * diameter, centerY + y * diameter);
-      context.rotate(angle * Math.PI / 180);
-      context.drawImage(ink, -diameter / 2, -diameter / 2, diameter, diameter);
-      context.restore();
-    });
-  }
+  const diameter = stampSize * cellSide;
+  context.globalCompositeOperation = 'multiply';
+  impressions.forEach((print, index) => {
+    if (!print) return;
+    const { x, y, angle, strength, ink, scale } = print;
+    const centerX = origin + (index % board.size) * (cellSide + spacing) + cellSide / 2;
+    const centerY = top + Math.floor(index / board.size) * (cellSide + spacing) + cellSide / 2;
+    context.save();
+    context.globalAlpha = pigments[print.tone].opacity * strength;
+    context.translate(centerX + x * diameter, centerY + y * diameter);
+    context.rotate(angle * Math.PI / 180);
+    context.scale(scale, scale);
+    context.drawImage(ink, -diameter / 2, -diameter / 2, diameter, diameter);
+    context.restore();
+  });
 
   return new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('이미지를 생성할 수 없어요.')), 'image/png'));
 }

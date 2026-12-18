@@ -7,7 +7,11 @@ export type ClockSettings = { zone: string; cutoff: string };
 export type DayWindow = { date: string; opensAt: number; closesAt: number };
 export type Candidate = { id: string; title: string };
 export type Category = { id: string; name: string; items: Candidate[] };
-export type Cell = { title: string; checked: boolean };
+export const stamps = ['star', 'smile', 'round', 'flower'] as const;
+export type Stamp = (typeof stamps)[number];
+// Reserve 0–9999 for saved impressions that use the original placement grid.
+export const inkSeedRange = { min: 10_000, maxExclusive: 1_000_010_000 };
+export type Cell = { title: string; checked: boolean; stamp?: Stamp; inkSeed?: number };
 export type Board = {
   date: string;
   size: Size;

@@ -1,12 +1,20 @@
-import type { Board, BoardColors, Size } from './model';
+import { inkSeedRange, type Board, type BoardColors, type Cell, type Size, type Stamp } from './model';
 
 export const defaultBoardColors: BoardColors = { background: '#263882', stamp: '#bf3439' };
 export const posterGeometry = { inset: .05, header: .365, footer: .062, gap: .012 };
 export const posterTitleFont = '"Archivo Black", Arial, sans-serif';
 export const posterCellFont = 'Inter, Pretendard, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif';
 export const paperGrain = '/textures/paper-grain.png';
-export const stampMatte = '/textures/ink-impression.png';
 export const stampSize = 1.27;
+export function stampScale(stamp: Stamp) {
+  return stamp === 'smile' ? .92 : 1;
+}
+export const stampMasks: Record<Stamp, string> = {
+  star: '/textures/imprints/star.png',
+  smile: '/textures/imprints/smile.png',
+  round: '/textures/imprints/round.png',
+  flower: '/textures/imprints/flower.png',
+};
 const paper = '#f0ead8';
 const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -44,14 +52,9 @@ export function posterPalette(colors: BoardColors) {
   };
 }
 
-export function stampPigment(chosen: string, labelColor: string) {
-  const selected = rgb(chosen);
-  // Very pale pigments need a little density to register on cream paper.
-  const density = 1 - Math.max(0, luminance(selected) - .6) * .53;
-  const pigment = selected.map((channel) => Math.round(channel * density));
+function inkCoverage(pigment: number[], label: number[], contrastFloor: number) {
   const paperRgb = rgb(paper);
-  const label = rgb(labelColor);
-  const minimumContrast = Math.min(4.5, contrast(paperRgb, label) * .93);
+  const minimumContrast = Math.min(contrastFloor, contrast(paperRgb, label) * .93);
   const overprint = (surface: number[], opacity: number) =>
     surface.map((channel, index) => channel * (1 - opacity + opacity * pigment[index] / 255));
 
@@ -63,8 +66,25 @@ export function stampPigment(chosen: string, labelColor: string) {
     if (contrast(overprint(paperRgb, opacity), overprint(label, opacity)) >= minimumContrast) readable = opacity;
     else unreadable = opacity;
   }
-  const color = `rgb(${pigment.join(', ')})`;
-  return { color, opacity: readable };
+  return readable;
+}
+
+export function stampPigments(chosen: string, labelColor: string) {
+  const selected = rgb(chosen);
+  const label = rgb(labelColor);
+  // The light impression uses the previous full-strength ink, including the
+  // correction that keeps pale colours visible on cream paper.
+  const density = 1 - Math.max(0, luminance(selected) - .6) * .53;
+  const light = selected.map(channel => Math.round(channel * density));
+  const lightOpacity = inkCoverage(light, label, 4.5);
+  // Deepen the ink and increase saturation without tinting neutral colours.
+  const peak = Math.max(...light);
+  const regular = light.map(channel => Math.max(0, Math.round(channel * .97 - (peak - channel) * .24)));
+  const regularOpacity = Math.min(lightOpacity + .14, inkCoverage(regular, label, 3.5));
+  return {
+    light: { color: `rgb(${light.join(', ')})`, opacity: lightOpacity },
+    regular: { color: `rgb(${regular.join(', ')})`, opacity: regularOpacity },
+  };
 }
 
 export function sameBoardColors(first: BoardColors, second: BoardColors) {
@@ -82,14 +102,54 @@ const sampleRoutines = [
 export function sampleBoard(date: string, size: Size): Board {
   return {
     date, size, draws: 1, status: 'closed', closesAt: 0, points: 0,
-    cells: sampleRoutines.slice(0, size ** 2).map((title, index) => ({ title, checked: index === 1 || index === size * 2 })),
+    cells: sampleRoutines.slice(0, size ** 2).map((title, index) => ({
+      title, checked: index === 1 || index === size * 2,
+      ...(index === 1 && { inkSeed: 524_391_699 }),
+      ...(index === size * 2 && { inkSeed: 687_438_724 }),
+    })),
   };
 }
 
-export function stampImpression(index: number) {
+function stampPlacement(index: number, size: Size, stamp: Stamp, inkSeed?: number) {
+  if (inkSeed === undefined || inkSeed < inkSeedRange.min) {
+    const position = inkSeed === undefined ? index : Math.floor(inkSeed / 100);
+    return {
+      x: ((position * 7 + 2) % 9 - 4) * .008,
+      y: ((position * 4 + 5) % 7 - 3) * .009,
+      angle: stamp === 'round' ? position * 47 % 360 : position * 47 % 37 - 18,
+    };
+  }
+
+  // Independent draws packed into one saved integer: distance, direction, tilt,
+  // then the two pressure digits. Both CSS and canvas translate in stamp widths.
+  const placement = Math.floor((inkSeed - inkSeedRange.min) / 100);
+  const distance = .035 + Math.floor(placement / 1_000_000) * .005;
+  const turn = (Math.floor(placement / 1000) % 1000) / 1000;
+  const tilt = placement % 1000;
+
+  // Point away from the date. The star's long upper-left ray rises on a clockwise tilt.
+  const underDate = index < size && index >= size - (size === 3 ? 1 : 2);
+  const direction = Math.PI * (underDate ? .2 + turn * .6 : turn * 2);
+  const leanLeft = tilt < 500 || (underDate && stamp === 'star' && size < 5);
+  let dx = Math.cos(direction) * distance;
+  // On the largest cells, reflect wide outward offsets back onto the paper.
+  const column = index % size;
+  if (size === 3 && ((column === 0 && dx < -.035) || (column === size - 1 && dx > .035))) dx = -dx;
   return {
-    x: ((index * 7 + 2) % 9 - 4) * .008,
-    y: ((index * 4 + 5) % 7 - 3) * .009,
-    angle: index * 47 % 360,
+    x: dx / stampSize,
+    y: Math.sin(direction) * distance / stampSize,
+    angle: (leanLeft ? -1 : 1) * (2 + (tilt % 500) * 14 / 499),
+  };
+}
+
+export function stampImpression(index: number, { stamp = 'round', inkSeed }: Pick<Cell, 'stamp' | 'inkSeed'>, size: Size) {
+  const pressure = (inkSeed ?? 99) % 100;
+  const tone: 'light' | 'regular' = pressure < 25 ? 'light' : 'regular';
+  return {
+    mask: stampMasks[stamp],
+    scale: stampScale(stamp),
+    tone,
+    strength: .92 + (pressure % 25) / 300,
+    ...stampPlacement(index, size, stamp, inkSeed),
   };
 }

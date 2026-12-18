@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { validZone } from '@/lib/calendar';
+import { stamps } from '@/lib/model';
 import { identity, isLocalAuth, requestCode, signOut, supabaseAuth, verifyCode } from '@/lib/server/auth';
 import { RequestError } from '@/lib/server/errors';
 import { afterLogin, requestOrigin } from '@/lib/server/urls';
@@ -124,8 +125,8 @@ async function mutate(request: Request, { params }: Context) {
       return success();
     }
     case 'PATCH today/check': {
-      const input = await parse(request, z.object({ date, cell: z.number().int().min(0).max(24), checked: z.boolean() }));
-      await game(user, (context) => check(context, input.date, input.cell, input.checked));
+      const input = await parse(request, z.object({ date, cell: z.number().int().min(0).max(24), checked: z.boolean(), stamp: z.enum(stamps).optional() }));
+      await game(user, (context) => check(context, input.date, input.cell, input.checked, input.stamp));
       return success();
     }
     case 'POST recap/claim': return json(await game(user, claimRecap));

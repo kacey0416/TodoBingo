@@ -5,10 +5,64 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { datePlus } from './calendar';
+import { defaultBoardColors, stampImpression, stampMasks, stampPigments, stampSize } from './board-poster';
+import { inkSeedRange, stamps } from './model';
 import { database } from './server/db';
 import { addCandidate, addCategory, candidateGroups, candidates, check, claimRecap, completeOnboarding, currentSnapshot, deleteCandidate, deleteCategory, draw, game, history, ownedBoard, renameCategory, reviseCandidate, saveBoardColors, saveClock, saveTheme, start } from './server/game';
 
 const account = (id: string) => ({ id, email: `${id}@example.test` });
+
+test('light ink matches the original print and regular ink is darker and more saturated', () => {
+  const { light, regular } = stampPigments(defaultBoardColors.stamp, defaultBoardColors.background);
+  assert.equal(light.color, 'rgb(191, 52, 57)');
+  assert.ok(Math.abs(light.opacity - .6793) < .001);
+  assert.ok(regular.opacity > light.opacity);
+  const [red, green, blue] = regular.color.match(/\d+/g)!.map(Number);
+  assert.ok(red < 191 && green < 52 && blue < 57);
+  assert.ok(red - green > 191 - 52);
+  assert.equal(stampPigments('#000000', '#263882').regular.color, 'rgb(0, 0, 0)');
+});
+
+test('all four stamps use the same texture for both tones and print light 25% of the time', () => {
+  assert.equal(new Set(Object.values(stampMasks)).size, 4);
+  assert.deepEqual(stampImpression(2, {}, 3), stampImpression(2, { stamp: 'round' }, 3));
+  for (const stamp of stamps) {
+    let light = 0;
+    for (let inkSeed = inkSeedRange.min; inkSeed < inkSeedRange.min + 10000; inkSeed++) {
+      const imprint = stampImpression(1, { stamp, inkSeed }, 4);
+      assert.equal(imprint.mask, stampMasks[stamp]);
+      assert.ok(imprint.strength > 0 && imprint.strength <= 1);
+      if (imprint.tone === 'light') light++;
+    }
+    assert.equal(light, 2500);
+  }
+});
+
+test('new marks vary off-centre in all directions while saved marks stay put', () => {
+  const old = stampImpression(2, { stamp: 'smile', inkSeed: 1324 }, 3);
+  assert.deepEqual([old.x, old.y, old.angle], [-.008, -.018, 1]);
+  for (const stamp of stamps) {
+    const directions = new Set<string>();
+    const tilts = new Set<number>();
+    for (let i = 0; i < 1000; i++) {
+      const inkSeed = inkSeedRange.min + i * 1_001_001;
+      const mark = stampImpression(0, { stamp, inkSeed }, 4);
+      const distance = Math.hypot(mark.x, mark.y) * stampSize;
+      assert.ok(distance >= .035 - 1e-9 && distance <= .08 + 1e-9);
+      assert.ok(Math.abs(mark.angle) >= 2 && Math.abs(mark.angle) <= 16);
+      directions.add(`${mark.x > 0},${mark.y > 0}`);
+      tilts.add(mark.angle);
+      assert.deepEqual(stampImpression(0, { stamp, inkSeed }, 4), mark);
+      for (const size of [3, 4, 5] as const) {
+        const corner = stampImpression(size - 1, { stamp, inkSeed }, size);
+        assert.ok(corner.y > 0, 'leave the date clear');
+        if (size === 3) assert.ok(corner.x * stampSize <= .035);
+      }
+    }
+    assert.equal(directions.size, 4);
+    assert.ok(tilts.size > 100 && Math.min(...tilts) < 0 && Math.max(...tilts) > 0);
+  }
+});
 
 test('embedded Postgres applies the full game lifecycle with private boards', async () => {
   process.env.BINGO_DATA_DIR = await mkdtemp(join(tmpdir(), 'daily-bingo-test-'));
@@ -50,7 +104,20 @@ test('embedded Postgres applies the full game lifecycle with private boards', as
   const item = (await game(user, candidates)).find(({ title }) => title === preview.cells[0].title)!;
   await game(user, (context) => deleteCandidate(context, item.id));
   await game(user, (context) => check(context, today, 0, true));
-  assert.deepEqual((await game(user, currentSnapshot)).board!.cells[0], { title: item.title, checked: true });
+  const firstMark = (await game(user, currentSnapshot)).board!.cells[0];
+  const { inkSeed, ...cell } = firstMark;
+  assert.deepEqual(cell, { title: item.title, checked: true, stamp: 'round' });
+  assert.ok(inkSeed !== undefined && Number.isInteger(inkSeed) && inkSeed >= inkSeedRange.min && inkSeed < inkSeedRange.maxExclusive);
+  await game(user, (context) => check(context, today, 0, true));
+  assert.deepEqual((await game(user, currentSnapshot)).board!.cells[0], firstMark, 'a retried check keeps the original ink');
+  await game(user, (context) => check(context, today, 1, true, 'flower'));
+  await game(user, (context) => check(context, today, 2, true, 'star'));
+  await game(user, (context) => check(context, today, 0, true, 'smile'));
+  const stamped = (await game(user, currentSnapshot)).board!.cells;
+  assert.deepEqual(stamped.slice(0, 3).map(mark => mark.stamp), ['smile', 'flower', 'star']);
+  assert.deepEqual((await game(user, (context) => ownedBoard(context, today))).cells, stamped);
+  await game(user, (context) => check(context, today, 1, false));
+  assert.deepEqual((await game(user, currentSnapshot)).board!.cells[1], { title: preview.cells[1].title, checked: false });
   await game(user, (context) => saveTheme(context, 'dark'));
   assert.equal((await game(user, currentSnapshot)).theme, 'dark');
   const colors = { background: '#254731', stamp: '#e36521' };
@@ -75,14 +142,16 @@ test('embedded Postgres applies the full game lifecycle with private boards', as
   const db = await database();
   const yesterday = datePlus(today, -1);
   const checked = new Set([0, 1, 2, 3, 6]);
-  const cells = Array.from({ length: 9 }, (_, i) => ({ title: `루틴 ${i}`, checked: checked.has(i) }));
+  const cells = Array.from({ length: 9 }, (_, i) => ({ title: `루틴 ${i}`, checked: checked.has(i), ...(i === 1 && { stamp: 'star', inkSeed: 315 }) }));
   await db.query(`insert into bingo.days (user_id,date,size,draws,status,cells,closes_at) values ($1,$2,3,1,'active',$3,clock_timestamp() - interval '1 second')`, [user.id, yesterday, JSON.stringify(cells)]);
   const settled = await game(user, currentSnapshot);
   assert.equal(settled.points, 2);
   assert.equal(settled.streak, 1);
   assert.equal((await game(user, currentSnapshot)).points, 2);
   assert.equal((await game(user, history)).length, 7);
-  assert.equal((await game(user, history))[0].board?.status, 'closed');
+  const lastBoard = (await game(user, history))[0].board;
+  assert.equal(lastBoard?.status, 'closed');
+  assert.deepEqual(lastBoard?.cells, cells);
   assert.equal((await game(user, claimRecap))?.points, 2);
   assert.equal(await game(user, claimRecap), null);
   await assert.rejects(game(user, (context) => check(context, yesterday, 0, false)), /날짜/);

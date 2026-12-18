@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { advanceWindow, datePlus, nextWindow, windowAt } from '../calendar';
-import { defaultCategories, type Board, type BoardColors, type Candidate, type Category, type ClockSettings, type DayWindow, type HistoryDay, type Size, type Snapshot, type Stage, type Theme } from '../model';
+import { defaultCategories, inkSeedRange, type Board, type BoardColors, type Candidate, type Category, type ClockSettings, type DayWindow, type HistoryDay, type Size, type Snapshot, type Stage, type Stamp, type Theme } from '../model';
 import { database, type Queryable } from './db';
 import type { Identity } from './auth';
 import { RequestError } from './errors';
@@ -218,13 +218,17 @@ export async function start(context: Game, date: string) {
   if (!rows.length) throw new RequestError('시작할 수 있는 미리보기가 없어요.', 409);
 }
 
-export async function check(context: Game, date: string, cell: number, value: boolean) {
+export async function check(context: Game, date: string, cell: number, value: boolean, stamp: Stamp = 'round') {
   activeWindow(context, date);
   const { rows } = await context.tx.query(
-    `update bingo.days set cells = jsonb_set(cells, array[$3::text, 'checked'], to_jsonb($4::boolean))
+    `update bingo.days set cells = jsonb_set(cells, array[$3::text], case
+       when not $4::boolean then ((cells -> $3::integer) - 'stamp' - 'inkSeed') || '{"checked": false}'::jsonb
+       when (cells -> $3::integer) @> jsonb_build_object('checked', true, 'stamp', $5::text)
+         then cells -> $3::integer
+       else (cells -> $3::integer) || jsonb_build_object('checked', true, 'stamp', $5::text, 'inkSeed', $6::integer) end)
      where user_id = $1 and date = $2 and status = 'active' and closes_at > clock_timestamp()
        and $3::integer >= 0 and $3::integer < jsonb_array_length(cells) returning date`,
-    [context.account.id, date, cell, value],
+    [context.account.id, date, cell, value, stamp, randomInt(inkSeedRange.min, inkSeedRange.maxExclusive)],
   );
   if (!rows.length) throw new RequestError('이 칸을 수정할 수 없어요.', 409);
 }

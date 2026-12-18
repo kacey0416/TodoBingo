@@ -105,13 +105,14 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
   }, [stage, email, closesAt, snapshot?.serverNow, view, refresh, requestRecap, loadLink, load]);
 
   async function run(action: () => Promise<unknown>) {
-    if (applying.current) return;
+    if (applying.current) return false;
     applying.current = true; setBusy(true);
-    try { await action(); await refresh(); if (view === 'board') await loadLink(); }
+    try { await action(); await refresh(); if (view === 'board') await loadLink(); return true; }
     catch (error) {
       notify(message(error));
       if (error instanceof ApiError && error.status === 409) await refresh().catch(() => undefined);
       if (error instanceof ApiError && error.status === 401) await load().catch(() => undefined);
+      return false;
     } finally { applying.current = false; setBusy(false); }
   }
 
@@ -188,13 +189,13 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
       <div className="main-shell" key={view}>
         {view === 'today' && <TodayPage snapshot={snapshot} elapsed={elapsed} busy={busy} selectedSize={size} selectSize={setSize} onDraw={() => void drawBoard()}
           onStart={() => void run(() => api('today/start', 'POST', { date: snapshot.board?.date }))}
-          onCheck={(cell, checked) => void run(() => api('today/check', 'PATCH', { date: snapshot.board?.date, cell, checked }))}
+          onCheck={(cell, checked, stamp) => run(() => api('today/check', 'PATCH', { date: snapshot.board?.date, cell, checked, stamp }))}
           onCandidates={() => navigate('candidates')} kakaoKey={session.kakaoKey} notify={notify} />}
         {view === 'candidates' && <CandidatesPage onboarding={false} onChange={refresh} onComplete={refresh} />}
         {view === 'history' && <HistoryPage streak={snapshot.streak} points={snapshot.points} today={snapshot.today?.date} colors={snapshot.boardColors ?? undefined} notify={notify} />}
         {view === 'settings' && <SettingsPage snapshot={snapshot} email={user.email} onTheme={changeTheme} onBoardColors={changeBoardColors} onRefresh={refresh} onLogout={logout} />}
         {view === 'board' && <LinkedBoardPage board={linkedBoard} error={linkError} colors={snapshot.boardColors ?? undefined} kakaoKey={session.kakaoKey} busy={busy}
-          onCheck={(cell, checked) => void run(() => api('today/check', 'PATCH', { date: linkedBoard?.date, cell, checked }))} notify={notify} />}
+          onCheck={(cell, checked, stamp) => run(() => api('today/check', 'PATCH', { date: linkedBoard?.date, cell, checked, stamp }))} notify={notify} />}
       </div>
       <Navigation view={view} onNavigate={navigate} />
     </div>

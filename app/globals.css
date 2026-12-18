@@ -210,11 +210,84 @@ body { -webkit-font-smoothing: antialiased; }
 .shortage { margin-top: 14px; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: .88rem; color: var(--muted); }
 .board-share { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
 
+/* Stamp tray: pick a stamp, it lifts and leaves its print on the paper below. */
+.stamp-tray-wrap { margin-top: 34px; display: grid; justify-items: center; gap: 6px; }
+.stamp-tray { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); width: min(100%, 460px); padding-block: 4px 10px; }
+.stamp-hint { margin: 0; color: var(--muted); font-size: 13px; }
+.stamp-tool { display: grid; justify-items: center; gap: 2px; min-width: 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.stamp-tool:disabled { cursor: default; opacity: .5; }
+.stamp-tool:focus-visible { outline: none; }
+.stamp-tool:focus-visible .stamp-name { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 6px; }
+.stamp-name { font-size: 12px; font-weight: 600; transition: color .2s; }
+.stamp-tool[aria-pressed='true'] .stamp-name { color: var(--text); }
+
+.stamp-floor { position: relative; display: block; width: 100%; height: 108px; perspective: 260px; }
+
+/* The impression on the paper, seen at an angle like a sheet lying on a desk. */
+.stamp-print {
+  position: absolute; left: 50%; bottom: 4px; width: 54px; height: 54px; margin-left: -27px;
+  background: var(--ink); mix-blend-mode: multiply;
+  mask-position: center;
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+  transform: rotateX(64deg) rotateZ(-14deg) scale(.6);
+  transform-origin: 50% 70%;
+  opacity: 0;
+  transition: opacity .25s ease, transform .35s cubic-bezier(.34, 1.56, .64, 1);
+}
+.stamp-tool[aria-pressed='true'] .stamp-print { opacity: .88; transform: rotateX(64deg) rotateZ(-14deg) scale(1); transition-delay: .08s; }
+
+.stamp-shadow {
+  position: absolute; left: 50%; bottom: 8px; width: 58px; height: 12px; margin-left: -29px; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(0 0 0 / .22), transparent);
+  transition: transform .35s ease, opacity .35s ease;
+}
+.stamp-tool[aria-pressed='true'] .stamp-shadow { transform: translate(-6px, 2px) scale(.62); opacity: .55; }
+
+.stamp-body {
+  position: absolute; left: 50%; bottom: 7px; margin-left: -32px;
+  pointer-events: none; user-select: none;
+  transform-origin: 50% 94%;
+  transition: transform .4s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+@media (hover: hover) {
+  .stamp-tool:not(:disabled):not([aria-pressed='true']):hover .stamp-body { transform: translateY(-4px); }
+}
+.stamp-tool[aria-pressed='true'] .stamp-body { transform: translate(4px, -34px) rotate(8deg); }
+.stamp-tool:not(:disabled):active .stamp-body { transform: translateY(-2px) scale(.96); transition-duration: .1s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stamp-print, .stamp-shadow, .stamp-body { transition: none; }
+}
+.app-root[data-theme='dark'] .stamp-print { mix-blend-mode: normal; }
+
+/* Eraser: sits apart from the stamps, tips over when picked and leaves crumbs behind. */
+.eraser-tool { position: relative; }
+.eraser-tool::before { content: ''; position: absolute; left: 0; top: 26px; bottom: 30px; width: 1px; background: var(--border, color-mix(in srgb, var(--text) 12%, transparent)); }
+.stamp-tool[aria-pressed='true'].eraser-tool .stamp-body { transform: translate(-2px, -30px) rotate(-24deg); }
+.eraser-crumbs { position: absolute; left: 50%; bottom: 6px; width: 44px; height: 14px; margin-left: -22px; }
+.eraser-crumbs span {
+  position: absolute;
+  border-radius: 40%;
+  background: #e6dfd3;
+  box-shadow: 0 1px 0 rgb(0 0 0 / .18);
+  transform: rotate(calc(var(--c) * 37deg)) scale(.4);
+  opacity: 0;
+  transition: opacity .25s ease, transform .35s cubic-bezier(.34, 1.56, .64, 1);
+}
+.eraser-tool[aria-pressed='true'] .eraser-crumbs span { opacity: 1; transform: rotate(calc(var(--c) * 37deg)) scale(1); transition-delay: calc(.08s + var(--c) * 25ms); }
+.board-stage[data-tool='eraser'] button:not(:disabled) { cursor: cell; }
+@media (prefers-reduced-motion: reduce) { .eraser-crumbs span { transition: none; } }
+.app-root[data-theme='dark'] .stamp-shadow { background: radial-gradient(closest-side, rgb(0 0 0 / .5), transparent); }
+
 /* Candidates and settings */
 .onboarding-header { padding: 16px clamp(20px, 5vw, 48px); display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .onboarding .view { padding-top: clamp(24px, 5vw, 56px); }
 .setup-view { max-width: 620px; }
 .settings-card { border-top: 1px solid var(--border); padding-block: 24px 32px; }
+.sound-settings { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.sound-settings .chip { flex-shrink: 0; min-height: 44px; }
 .clock-form { display: grid; gap: 16px; }
 .clock-form > .button { justify-self: start; }
 .setup-card .clock-form > .button { width: 100%; margin-top: 8px; }
