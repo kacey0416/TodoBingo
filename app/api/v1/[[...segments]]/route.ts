@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { validZone } from '@/lib/calendar';
+import { backgroundIds, inkIds, layoutIds } from '@/lib/catalog';
 import { stamps } from '@/lib/model';
 import { identity, isLocalAuth, requestCode, signOut, supabaseAuth, verifyCode } from '@/lib/server/auth';
 import { RequestError } from '@/lib/server/errors';
 import { afterLogin, requestOrigin } from '@/lib/server/urls';
 import {
   addCandidate, addCategory, candidateGroups, check, claimRecap, completeOnboarding, currentSnapshot, deleteCandidate, deleteCategory,
-  draw, game, history, ownedBoard, renameCategory, resetToday, reviseCandidate, saveBoardColors, saveClock, saveTheme, start,
+  draw, game, history, ownedBoard, renameCategory, resetToday, reviseCandidate, saveClock, saveStyle, saveTheme, setPremium, start,
 } from '@/lib/server/game';
 
 export const runtime = 'nodejs';
@@ -17,8 +18,8 @@ type Context = { params: Promise<{ segments?: string[] }> };
 const date = z.iso.date();
 const title = z.string().trim().min(1).max(40);
 const categoryName = z.string().trim().min(1).max(20);
-const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i).transform((value) => value.toLowerCase());
-const boardColors = z.object({ colors: z.object({ background: hexColor, stamp: hexColor }).nullable() });
+const style = z.strictObject({ layout: z.enum(layoutIds).optional(), background: z.enum(backgroundIds).optional(), ink: z.enum(inkIds).optional() })
+  .refine((change) => Object.keys(change).length > 0);
 const email = z.email().max(254).transform((value) => value.toLowerCase());
 const clock = z.object({ zone: z.string().max(80).refine(validZone), cutoff: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), confirmed: z.boolean().default(false) });
 const json = (data: unknown, status = 200) => NextResponse.json(data, { status, headers: { 'Cache-Control': 'private, no-store' } });
@@ -98,9 +99,9 @@ async function mutate(request: Request, { params }: Context) {
       await game(user, (context) => saveTheme(context, theme));
       return success();
     }
-    case 'PATCH settings/board-colors': {
-      const { colors } = await parse(request, boardColors);
-      await game(user, (context) => saveBoardColors(context, colors));
+    case 'PATCH settings/style': {
+      const change = await parse(request, style);
+      await game(user, (context) => saveStyle(context, change));
       return success();
     }
     case 'POST onboarding/complete': await game(user, completeOnboarding); return success();
@@ -133,6 +134,12 @@ async function mutate(request: Request, { params }: Context) {
     case 'POST dev/reset-today': {
       if (!devTools()) throw new RequestError('요청한 작업을 찾을 수 없어요.', 404);
       await game(user, resetToday);
+      return success();
+    }
+    case 'POST dev/premium': {
+      if (!devTools()) throw new RequestError('요청한 작업을 찾을 수 없어요.', 404);
+      const { premium } = await parse(request, z.object({ premium: z.boolean() }));
+      await game(user, (context) => setPremium(context, premium));
       return success();
     }
   }

@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Flame, LoaderCircle, X } from 'lucide-react';
 import { api, ApiError } from '@/lib/client';
-import type { Board, BoardColors, SessionInfo, Size, Snapshot, Theme } from '@/lib/model';
+import { lookOf, unlockedKeys, type Style } from '@/lib/catalog';
+import type { Board, SessionInfo, Size, Snapshot, Theme } from '@/lib/model';
 import { AuthScreen } from './auth-screen';
 import { LinkedBoardPage, Recap, TodayPage } from './board';
 import { CandidatesPage } from './candidates';
+import { CollectionPage } from './collection-page';
 import { HistoryPage } from './history-page';
 import { SettingsPage, SetupPage } from './settings';
 import { Brand, message, useIndicator } from './ui';
@@ -15,9 +17,12 @@ const navigation = [
   { id: 'today', label: '오늘' },
   { id: 'candidates', label: '후보' },
   { id: 'history', label: '기록' },
+  { id: 'collection', label: '꾸미기' },
   { id: 'settings', label: '설정' },
 ] as const;
 type View = (typeof navigation)[number]['id'] | 'board';
+const unlockKey = 'bingo-unlocked';
+const kindNames: Record<string, string> = { stamp: '도장', ink: '잉크', background: '판 색', layout: '판 디자인' };
 
 export function BingoApp({ initialDate }: { initialDate?: string }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -31,6 +36,7 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
   const [toast, setToast] = useState('');
   const [recap, setRecap] = useState<Board | null>(null);
   const [pulse, setPulse] = useState(0);
+  const [fresh, setFresh] = useState<string[]>([]);
   const receivedAt = useRef(0);
   const notification = useRef<ReturnType<typeof setTimeout> | null>(null);
   const applying = useRef(false);
@@ -135,9 +141,14 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
     setSnapshot((previous) => previous && ({ ...previous, theme }));
   }
 
-  async function changeBoardColors(colors: BoardColors | null) {
-    await api('settings/board-colors', 'PATCH', { colors });
-    setSnapshot((previous) => previous && ({ ...previous, boardColors: colors }));
+  // Shows the pick at once; the refresh after the request (or after a refusal) settles the real state.
+  function changeStyle(change: Partial<Style>) {
+    if (applying.current) return;
+    setSnapshot((previous) => previous && ({ ...previous, style: { ...previous.style, ...change } }));
+    void run(async () => {
+      try { await api('settings/style', 'PATCH', change); }
+      catch (error) { await refresh().catch(() => undefined); throw error; }
+    });
   }
 
   async function logout() {
@@ -154,8 +165,30 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  const closeRecap = useCallback(() => setRecap(null), []);
+  // Announce newly opened items once per device. The first visit on a device only records what is open.
+  const progressKey = snapshot?.stage === 'ready' ? JSON.stringify(snapshot.progress) : '';
+  useEffect(() => {
+    if (!progressKey) return;
+    const open = unlockedKeys(JSON.parse(progressKey));
+    let seen: string[] | null = null;
+    try {
+      seen = JSON.parse(window.localStorage.getItem(unlockKey) ?? 'null');
+      window.localStorage.setItem(unlockKey, JSON.stringify(open.map(({ key }) => key)));
+    } catch { return; }
+    if (!Array.isArray(seen)) return;
+    const added = open.filter(({ key }) => !seen.includes(key)).map(({ kind, name }) => `${name} ${kindNames[kind]}`);
+    if (added.length) setFresh((previous) => [...previous, ...added]);
+  }, [progressKey]);
+  // Give a pending recap a moment to arrive so the news can sit on it; otherwise use a toast.
+  useEffect(() => {
+    if (!fresh.length || recap) return;
+    const timer = window.setTimeout(() => { notify(`새로 열렸어요 · ${fresh.join(', ')}`); setFresh([]); }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [fresh, recap, notify]);
+
+  const closeRecap = useCallback(() => { setRecap(null); setFresh([]); }, []);
   const theme = snapshot?.theme ?? 'light';
+  const look = snapshot ? lookOf(snapshot.style) : undefined;
   const elapsed = Math.max(0, pulse - receivedAt.current);
   const user = session?.user;
   const toastNode = toast && <div className="toast" role="status"><span>{toast}</span><button className="icon-button bare" aria-label="알림 닫기" onClick={() => setToast('')}><X size={16} /></button></div>;
@@ -187,19 +220,21 @@ export function BingoApp({ initialDate }: { initialDate?: string }) {
         <span>DEV</span>오늘 판 리셋
       </button>}
       <div className="main-shell" key={view}>
-        {view === 'today' && <TodayPage snapshot={snapshot} elapsed={elapsed} busy={busy} selectedSize={size} selectSize={setSize} onDraw={() => void drawBoard()}
+        {view === 'today' && <TodayPage snapshot={snapshot} look={look!} elapsed={elapsed} busy={busy} selectedSize={size} selectSize={setSize} onDraw={() => void drawBoard()}
           onStart={() => void run(() => api('today/start', 'POST', { date: snapshot.board?.date }))}
           onCheck={(cell, checked, stamp) => run(() => api('today/check', 'PATCH', { date: snapshot.board?.date, cell, checked, stamp }))}
           onCandidates={() => navigate('candidates')} kakaoKey={session.kakaoKey} notify={notify} />}
         {view === 'candidates' && <CandidatesPage onboarding={false} onChange={refresh} onComplete={refresh} />}
-        {view === 'history' && <HistoryPage streak={snapshot.streak} points={snapshot.points} today={snapshot.today?.date} colors={snapshot.boardColors ?? undefined} notify={notify} />}
-        {view === 'settings' && <SettingsPage snapshot={snapshot} email={user.email} onTheme={changeTheme} onBoardColors={changeBoardColors} onRefresh={refresh} onLogout={logout} />}
-        {view === 'board' && <LinkedBoardPage board={linkedBoard} error={linkError} colors={snapshot.boardColors ?? undefined} kakaoKey={session.kakaoKey} busy={busy}
+        {view === 'history' && <HistoryPage streak={snapshot.streak} points={snapshot.points} today={snapshot.today?.date} look={look} notify={notify} />}
+        {view === 'collection' && <CollectionPage snapshot={snapshot} busy={busy} dev={Boolean(session.dev)} onStyle={changeStyle}
+          onPremium={(premium: boolean) => void run(() => api('dev/premium', 'POST', { premium }))} />}
+        {view === 'settings' && <SettingsPage snapshot={snapshot} email={user.email} onTheme={changeTheme} onRefresh={refresh} onLogout={logout} />}
+        {view === 'board' && <LinkedBoardPage board={linkedBoard} error={linkError} look={look} progress={snapshot.progress} kakaoKey={session.kakaoKey} busy={busy}
           onCheck={(cell, checked, stamp) => run(() => api('today/check', 'PATCH', { date: linkedBoard?.date, cell, checked, stamp }))} notify={notify} />}
       </div>
       <Navigation view={view} onNavigate={navigate} />
     </div>
-    {recap && <Recap board={recap} colors={snapshot.boardColors ?? undefined} streak={snapshot.streak} close={closeRecap} />}
+    {recap && <Recap board={recap} look={look} streak={snapshot.streak} unlocked={fresh} close={closeRecap} />}
     {toastNode}
   </div>;
 }

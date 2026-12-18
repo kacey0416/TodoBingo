@@ -2,10 +2,8 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, ChevronDown, LogOut, TriangleAlert, Volume2, VolumeX } from 'lucide-react';
-import { defaultBoardColors, sameBoardColors, sampleBoard } from '@/lib/board-poster';
 import { api, displayDate } from '@/lib/client';
-import type { BoardColors, ClockSettings, Snapshot, Theme } from '@/lib/model';
-import { BoardPoster } from './board-poster';
+import type { ClockSettings, Snapshot, Theme } from '@/lib/model';
 import { setSoundEnabled, soundEnabled } from '@/lib/sound';
 import { Heading, message } from './ui';
 
@@ -65,58 +63,6 @@ export function SetupPage({ onSaved }: { onSaved: () => Promise<unknown> }) {
   </main>;
 }
 
-function BoardColorEditor({ date, savedColors, onSave }: { date: string; savedColors: BoardColors | null; onSave: (colors: BoardColors | null) => Promise<void> }) {
-  const [draft, setDraft] = useState<BoardColors | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
-  const current = savedColors ?? defaultBoardColors;
-  const colors = draft ?? current;
-  const changed = !sameBoardColors(colors, current);
-  function update(colors: BoardColors) {
-    setDraft(colors);
-    setError('');
-    setSaved(false);
-  }
-
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!changed || busy) return;
-    setBusy(true);
-    setError('');
-    try {
-      await onSave(sameBoardColors(colors, defaultBoardColors) ? null : colors);
-      setDraft(null);
-      setSaved(true);
-    } catch (problem) {
-      setError(message(problem));
-    } finally { setBusy(false); }
-  }
-
-  return <section className="settings-card" aria-labelledby="board-color-heading">
-    <div className="section-title"><h2 id="board-color-heading">빙고판 색상</h2></div>
-    <div className="board-color-layout">
-      <form className="board-color-form" onSubmit={save}>
-        <label className="board-color-field"><span>배경색</span>
-          <input type="color" value={colors.background} onInput={(event) => update({ ...colors, background: event.currentTarget.value })} disabled={busy} />
-          <code aria-hidden="true">{colors.background.toUpperCase()}</code>
-        </label>
-        <label className="board-color-field"><span>도장색</span>
-          <input type="color" value={colors.stamp} onInput={(event) => update({ ...colors, stamp: event.currentTarget.value })} disabled={busy} />
-          <code aria-hidden="true">{colors.stamp.toUpperCase()}</code>
-        </label>
-        <div className="board-color-actions">
-          <button className="button primary" disabled={!changed || busy}>{busy ? '저장 중…' : '색상 저장'}</button>
-          <button className="button outline" type="button" disabled={busy || sameBoardColors(colors, defaultBoardColors)} onClick={() => update(defaultBoardColors)}>기본 색상</button>
-        </div>
-        {error && <p className="inline-error" role="alert">{error}</p>}
-        {saved && <p className="form-note" role="status">빙고판 색상을 저장했어요.</p>}
-      </form>
-      <div className="board-color-preview" role="group" aria-label="빙고판 색상 미리보기"><BoardPoster board={sampleBoard(date, 5)} colors={colors} /></div>
-    </div>
-  </section>;
-}
-
 function SoundSettings() {
   const [enabled, setEnabled] = useState(true);
   useEffect(() => {
@@ -137,8 +83,8 @@ function SoundSettings() {
   </section>;
 }
 
-export function SettingsPage({ snapshot, email, onTheme, onBoardColors, onRefresh, onLogout }: {
-  snapshot: Snapshot; email: string; onTheme: (theme: Theme) => Promise<void>; onBoardColors: (colors: BoardColors | null) => Promise<void>;
+export function SettingsPage({ snapshot, email, onTheme, onRefresh, onLogout }: {
+  snapshot: Snapshot; email: string; onTheme: (theme: Theme) => Promise<void>;
   onRefresh: () => Promise<unknown>; onLogout: () => Promise<void>;
 }) {
   const [error, setError] = useState('');
@@ -152,7 +98,6 @@ export function SettingsPage({ snapshot, email, onTheme, onBoardColors, onRefres
   };
   return <main className="view narrow-view">
     <Heading title="설정" />
-    <BoardColorEditor date={snapshot.today?.date ?? new Date(snapshot.serverNow).toISOString().slice(0, 10)} savedColors={snapshot.boardColors} onSave={onBoardColors} />
     <section className="settings-card"><div className="section-title"><h2>시간대와 마감</h2></div>
       <ClockEditor clock={snapshot.clock} pending={snapshot.pending} first={false} onSaved={onRefresh} />
     </section>

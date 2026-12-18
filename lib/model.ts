@@ -1,3 +1,5 @@
+import type { Progress, Style } from './catalog';
+
 export const sizes = [3, 4, 5] as const;
 export type Size = (typeof sizes)[number];
 export type Theme = 'light' | 'dark';
@@ -26,7 +28,8 @@ export type SessionInfo = { local: boolean; dev?: boolean; user: { email: string
 export type Snapshot = {
   stage: Stage;
   theme: Theme;
-  boardColors: BoardColors | null;
+  style: Style;
+  progress: Progress;
   clock: ClockSettings | null;
   pending: ClockSettings | null;
   today: DayWindow | null;

@@ -1,11 +1,12 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { advanceWindow, datePlus, nextWindow, windowAt } from '../calendar';
-import { defaultCategories, inkSeedRange, type Board, type BoardColors, type Candidate, type Category, type ClockSettings, type DayWindow, type HistoryDay, type Size, type Snapshot, type Stage, type Stamp, type Theme } from '../model';
+import { isUnlocked, lockedChoice, longestRun, resolveStyle, stampRequirement, type Progress, type Style } from '../catalog';
+import { defaultCategories, inkSeedRange, type Board, type Candidate, type Category, type ClockSettings, type DayWindow, type HistoryDay, type Size, type Snapshot, type Stage, type Stamp, type Theme } from '../model';
 import { database, type Queryable } from './db';
 import type { Identity } from './auth';
 import { RequestError } from './errors';
 
-type Account = { id: string; stage: Stage; theme: Theme; board_colors: BoardColors | null; clock: ClockSettings | null; pending: ClockSettings | null; day_window: DayWindow | null };
+type Account = { id: string; stage: Stage; theme: Theme; style: Partial<Style> | null; premium_until: Date | string | null; clock: ClockSettings | null; pending: ClockSettings | null; day_window: DayWindow | null };
 type Game = { tx: Queryable; account: Account; now: number };
 const boardColumns = 'date::text, size, draws, status, cells, extract(epoch from closes_at)::float8 * 1000 as "closesAt", points';
 
@@ -31,23 +32,37 @@ async function getBoard({ tx, account }: Game, date: string): Promise<Board | nu
   return rows[0] ?? null;
 }
 
+/** Lifetime totals that unlock stamps, inks and boards. Only finished (closed) boards count. */
+async function record({ tx, account, now }: Game) {
+  const { rows: [row] } = await tx.query<{ lines: number; dates: string[] }>(
+    `select coalesce(sum(points), 0)::integer as lines,
+            coalesce(array_agg(date::text order by date) filter (where points > 0), '{}') as dates
+     from bingo.days where user_id = $1 and status = 'closed'`, [account.id],
+  );
+  const premium = account.premium_until !== null && new Date(account.premium_until).getTime() > now;
+  return { lines: row.lines, successDays: row.dates, progress: { lines: row.lines, bestStreak: longestRun(row.dates), premium } satisfies Progress };
+}
+
 export async function currentSnapshot(context: Game): Promise<Snapshot> {
   const { tx, account, now } = context;
   const today = account.day_window;
-  const [{ rows: [{ count }] }, { rows: [{ points }] }, { rows: successDays }, board] = await Promise.all([
+  const [{ rows: [{ count }] }, { lines, successDays, progress }, board] = await Promise.all([
     tx.query<{ count: number }>('select count(*)::integer as count from bingo.candidates where user_id = $1', [account.id]),
-    tx.query<{ points: number }>('select coalesce(sum(points), 0)::float8 as points from bingo.days where user_id = $1 and status = \'closed\'', [account.id]),
-    tx.query<{ date: string }>("select date::text from bingo.days where user_id = $1 and status = 'closed' and points > 0 order by date desc", [account.id]),
+    record(context),
     today ? getBoard(context, today.date) : Promise.resolve(null),
   ]);
+  // The current streak counts back from yesterday through consecutive successful days.
   let previous = today && datePlus(today.date, -1);
   let streak = 0;
-  for (const { date } of successDays) {
+  for (const date of [...successDays].reverse()) {
     if (date !== previous) break;
     streak++;
     previous = datePlus(date, -1);
   }
-  return { stage: account.stage, theme: account.theme, boardColors: account.board_colors ?? null, clock: account.clock, pending: account.pending, today, candidateCount: count, points, streak, board, serverNow: now };
+  return {
+    stage: account.stage, theme: account.theme, style: resolveStyle(account.style, progress), progress,
+    clock: account.clock, pending: account.pending, today, candidateCount: count, points: lines, streak, board, serverNow: now,
+  };
 }
 
 export async function candidates({ tx, account }: Game) {
@@ -161,8 +176,17 @@ export async function saveTheme({ tx, account }: Game, theme: Theme) {
   await tx.query('update bingo.accounts set theme = $2 where id = $1', [account.id, theme]);
 }
 
-export async function saveBoardColors({ tx, account }: Game, colors: BoardColors | null) {
-  await tx.query('update bingo.accounts set board_colors = $2 where id = $1', [account.id, colors]);
+/** Saves board choices. Every choice in the change must be unlocked right now. */
+export async function saveStyle(context: Game, change: Partial<Style>) {
+  const { progress } = await record(context);
+  if (lockedChoice(change, progress)) throw new RequestError('아직 열리지 않은 항목이에요.', 403);
+  const style = { ...resolveStyle(context.account.style, progress), ...change };
+  await context.tx.query('update bingo.accounts set style = $2 where id = $1', [context.account.id, style]);
+}
+
+/** Development only, until payments exist: turns the premium flag on for 30 days, or off. */
+export async function setPremium({ tx, account }: Game, on: boolean) {
+  await tx.query("update bingo.accounts set premium_until = case when $2 then clock_timestamp() + interval '30 days' end where id = $1", [account.id, on]);
 }
 
 function activeWindow({ account, now }: Game, date: string) {
@@ -220,6 +244,11 @@ export async function start(context: Game, date: string) {
 
 export async function check(context: Game, date: string, cell: number, value: boolean, stamp: Stamp = 'round') {
   activeWindow(context, date);
+  const requirement = stampRequirement(stamp);
+  // Erasing never needs the stamp, and free stamps skip the lifetime query.
+  if (value && requirement.type !== 'free' && !isUnlocked(requirement, (await record(context)).progress)) {
+    throw new RequestError('아직 열리지 않은 도장이에요.', 403);
+  }
   const { rows } = await context.tx.query(
     `update bingo.days set cells = jsonb_set(cells, array[$3::text], case
        when not $4::boolean then ((cells -> $3::integer) - 'stamp' - 'inkSeed') || '{"checked": false}'::jsonb

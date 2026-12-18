@@ -8,7 +8,8 @@ import { datePlus } from './calendar';
 import { defaultBoardColors, stampImpression, stampMasks, stampPigments, stampSize } from './board-poster';
 import { inkSeedRange, stamps } from './model';
 import { database } from './server/db';
-import { addCandidate, addCategory, candidateGroups, candidates, check, claimRecap, completeOnboarding, currentSnapshot, deleteCandidate, deleteCategory, draw, game, history, ownedBoard, renameCategory, reviseCandidate, saveBoardColors, saveClock, saveTheme, start } from './server/game';
+import { addCandidate, addCategory, candidateGroups, candidates, check, claimRecap, completeOnboarding, currentSnapshot, deleteCandidate, deleteCategory, draw, game, history, ownedBoard, renameCategory, reviseCandidate, saveClock, saveStyle, saveTheme, setPremium, start } from './server/game';
+import { defaultStyle } from './catalog';
 
 const account = (id: string) => ({ id, email: `${id}@example.test` });
 
@@ -110,22 +111,26 @@ test('embedded Postgres applies the full game lifecycle with private boards', as
   assert.ok(inkSeed !== undefined && Number.isInteger(inkSeed) && inkSeed >= inkSeedRange.min && inkSeed < inkSeedRange.maxExclusive);
   await game(user, (context) => check(context, today, 0, true));
   assert.deepEqual((await game(user, currentSnapshot)).board!.cells[0], firstMark, 'a retried check keeps the original ink');
-  await game(user, (context) => check(context, today, 1, true, 'flower'));
+  await assert.rejects(game(user, (context) => check(context, today, 2, true, 'star')), /열리지 않은 도장/);
+  await game(user, (context) => setPremium(context, true));
+  await game(user, (context) => check(context, today, 1, true, 'round'));
   await game(user, (context) => check(context, today, 2, true, 'star'));
-  await game(user, (context) => check(context, today, 0, true, 'smile'));
+  await game(user, (context) => check(context, today, 0, true, 'star'));
   const stamped = (await game(user, currentSnapshot)).board!.cells;
-  assert.deepEqual(stamped.slice(0, 3).map(mark => mark.stamp), ['smile', 'flower', 'star']);
+  assert.deepEqual(stamped.slice(0, 3).map(mark => mark.stamp), ['star', 'round', 'star']);
   assert.deepEqual((await game(user, (context) => ownedBoard(context, today))).cells, stamped);
   await game(user, (context) => check(context, today, 1, false));
   assert.deepEqual((await game(user, currentSnapshot)).board!.cells[1], { title: preview.cells[1].title, checked: false });
   await game(user, (context) => saveTheme(context, 'dark'));
   assert.equal((await game(user, currentSnapshot)).theme, 'dark');
-  const colors = { background: '#254731', stamp: '#e36521' };
-  await game(user, (context) => saveBoardColors(context, colors));
-  assert.deepEqual((await game(user, currentSnapshot)).boardColors, colors);
-  assert.equal((await game(other, currentSnapshot)).boardColors, null);
-  await game(user, (context) => saveBoardColors(context, null));
-  assert.equal((await game(user, currentSnapshot)).boardColors, null);
+  await assert.rejects(game(other, (context) => saveStyle(context, { ink: 'gold' })), /열리지 않은/);
+  await game(user, (context) => saveStyle(context, { ink: 'gold', background: 'sky' }));
+  assert.deepEqual((await game(user, currentSnapshot)).style, { layout: 'classic', background: 'sky', ink: 'gold' });
+  assert.deepEqual((await game(other, currentSnapshot)).style, defaultStyle);
+  await game(user, (context) => setPremium(context, false));
+  assert.deepEqual((await game(user, currentSnapshot)).style, defaultStyle, 'premium picks fall back once premium ends');
+  // Retried erases still work after premium ends, even for a premium stamp.
+  await game(user, (context) => check(context, today, 2, false, 'star'));
 
   await game(other, (context) => saveClock(context, { zone: 'UTC', cutoff: '00:00' }, false));
 
@@ -155,4 +160,25 @@ test('embedded Postgres applies the full game lifecycle with private boards', as
   assert.equal((await game(user, claimRecap))?.points, 2);
   assert.equal(await game(user, claimRecap), null);
   await assert.rejects(game(user, (context) => check(context, yesterday, 0, false)), /날짜/);
+});
+
+test('finished boards open stamps, inks and boards the day after they close', async () => {
+  const user = account('collector');
+  await game(user, (context) => saveClock(context, { zone: 'UTC', cutoff: '00:00' }, false));
+  const today = (await game(user, currentSnapshot)).today!.date;
+  assert.deepEqual((await game(user, currentSnapshot)).progress, { lines: 0, bestStreak: 0, premium: false });
+  const finish = (offset: number, points: number) => game(user, ({ tx }) => tx.query(
+    `insert into bingo.days (user_id,date,size,draws,status,cells,closes_at,points) values ($1,$2,3,1,'closed','[]',clock_timestamp(),$3)`,
+    [user.id, datePlus(today, offset), points]));
+  await finish(-6, 1);
+  await finish(-5, 1);
+  await finish(-4, 1);
+  await finish(-3, 0);
+  await finish(-2, 2);
+  const { progress, streak } = await game(user, currentSnapshot);
+  assert.deepEqual(progress, { lines: 5, bestStreak: 3, premium: false });
+  assert.equal(streak, 0, 'yesterday had no board, so the current streak is over');
+  await game(user, (context) => saveStyle(context, { ink: 'indigo', background: 'wine' }));
+  await assert.rejects(game(user, (context) => saveStyle(context, { ink: 'pine' })), /열리지 않은/);
+  assert.deepEqual((await game(user, currentSnapshot)).style, { layout: 'classic', background: 'wine', ink: 'indigo' });
 });
