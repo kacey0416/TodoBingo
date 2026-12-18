@@ -77,14 +77,19 @@ function SizePicker({ size, count, onSize, disabled }: { size: Size; count: numb
   </div>;
 }
 
-function DrawTickets({ used }: { used: number }) {
-  const left = 2 - used;
-  return <div className="draw-tickets" aria-label={`오늘 남은 뽑기 ${left}번`}>
-    <span className="ticket-stubs" aria-hidden="true">
-      {[0, 1].map((index) => <span key={index} className="ticket" data-used={index < used || undefined}><Ticket size={18} strokeWidth={1.8} /></span>)}
-    </span>
-    <span>{left === 2 ? '오늘 뽑기 2번' : left === 1 ? '마지막 뽑기 1번 남음' : '뽑기를 모두 썼어요'}</span>
-  </div>;
+/** Tickets left today, shown inside the draw button. Using one rolls the number down with a "-1". */
+function TicketCount({ left }: { left: number }) {
+  const previous = useRef(left);
+  const [used, setUsed] = useState(0);
+  useEffect(() => {
+    if (left < previous.current) setUsed((count) => count + 1);
+    previous.current = left;
+  }, [left]);
+  return <span className="ticket-count" data-used={used > 0 || undefined} aria-hidden="true">
+    <Ticket size={13} strokeWidth={2.2} key={`icon-${used}`} />
+    <span className="ticket-number" key={left}>{left}</span>
+    {used > 0 && <span className="ticket-minus" key={`minus-${used}`}>-1</span>}
+  </span>;
 }
 
 function LastDrawSheet({ size, close, confirm }: { size: Size; close: () => void; confirm: () => void }) {
@@ -171,8 +176,8 @@ function StampTray({ tool, onTool, available, colors = defaultBoardColors, disab
   </div>;
 }
 
-function BoardPanel({ board, busy, look, progress = noProgress, kakaoKey, onCheck, notify }: {
-  board: Board; busy?: boolean; look?: Look; progress?: Progress; kakaoKey: string | null;
+function BoardPanel({ board, busy, look, progress = noProgress, spin = 0, kakaoKey, onCheck, notify }: {
+  board: Board; busy?: boolean; look?: Look; progress?: Progress; spin?: number; kakaoKey: string | null;
   onCheck?: (index: number, checked: boolean, stamp: Stamp) => Promise<boolean>; notify: (text: string) => void;
 }) {
   const available = unlockedStamps(progress);
@@ -218,8 +223,15 @@ function BoardPanel({ board, busy, look, progress = noProgress, kakaoKey, onChec
       <span className="progress-track" aria-hidden="true"><span style={{ transform: `scaleX(${checked / board.cells.length})` }} /></span>
       <span>빙고 {lines}줄</span>
     </div>}
+    {/* A preview floats above the page; starting the board settles it down for stamping. */}
     <div className="board-stage" data-status={board.status} data-tool={onCheck ? tool : undefined}>
-      {onCheck ? <BoardView board={board} look={look} onCheck={(index) => void tap(index)} disabled={locked} erasing={removal} onEraseComplete={finishErasing} /> : <Tilt max={5}><BoardView board={board} look={look} /></Tilt>}
+      <div className="card-spin" key={spin} data-spin={spin > 0 || undefined}>
+        <div className="card-pose">
+          <div className="card-bob">
+            {onCheck ? <BoardView board={board} look={look} onCheck={(index) => void tap(index)} disabled={locked} erasing={removal} onEraseComplete={finishErasing} /> : <Tilt max={5}><BoardView board={board} look={look} /></Tilt>}
+          </div>
+        </div>
+      </div>
     </div>
     {onCheck && <StampTray tool={tool} onTool={setTool} available={available} colors={look?.colors} disabled={locked} />}
     {board.status !== 'preview' && <BoardSharing board={board} look={look} kakaoKey={kakaoKey} notify={notify} />}
@@ -238,32 +250,37 @@ export function TodayPage({ snapshot, look, elapsed, busy, selectedSize, selectS
   const needed = Math.max(0, selectedSize ** 2 - snapshot.candidateCount);
   const [confirming, setConfirming] = useState(false);
   useEffect(() => { if (board?.status !== 'preview') setConfirming(false); }, [board?.status]);
+  // Spin the card in only when a draw happens while this page is open, not on every visit.
+  const draws = board?.draws ?? 0;
+  const seenDraws = useRef(draws);
+  const [spin, setSpin] = useState(0);
+  useEffect(() => {
+    if (draws > seenDraws.current) setSpin(draws);
+    seenDraws.current = draws;
+  }, [draws]);
+  const choosing = !board || board.status === 'preview';
+  const left = Math.max(0, 2 - draws);
+  const drawLabel = board ? '다시 뽑기' : '빙고 뽑기';
   return <main className="view today-view">
     {confirming && <LastDrawSheet size={selectedSize} close={() => setConfirming(false)} confirm={() => { setConfirming(false); onDraw(); }} />}
-    <header className="today-heading">
-      <h1>오늘의 빙고</h1>
-      {today && <p>{displayDate(today.date)}<span aria-hidden="true">·</span>{locked ? '마감됐어요' : waiting ? '곧 열려요' : `마감까지 ${remaining(today.closesAt - now)}`}</p>}
-    </header>
-    <div className="today-layout">
-      <section className="today-board">
-        {waiting ? <p className="waiting">{today && remaining(today.opensAt - now)} 후에 새 빙고판을 만들 수 있어요.</p> : <>
-          {(!board || board.status === 'preview') && <>
-            <p className="draw-note">{board ? '마음에 들면 시작하고, 아니라면 마지막으로 한 번 더 뽑을 수 있어요.' : '판 크기를 고르고 뽑아 보세요. 뽑기는 하루 2번까지예요.'}</p>
-            <SizePicker size={selectedSize} count={snapshot.candidateCount} onSize={selectSize} disabled={busy || locked} />
-          </>}
-          {board && <BoardPanel board={board} look={look} progress={snapshot.progress} kakaoKey={kakaoKey} busy={busy || locked} onCheck={board.status === 'active' ? onCheck : undefined} notify={notify} />}
-          {(!board || board.status === 'preview') && <>
-            {needed > 0 && <div className="shortage"><span>후보가 <strong>{needed}개</strong> 더 필요해요.</span><button className="text-button" type="button" onClick={onCandidates}>후보 추가하기</button></div>}
-            <DrawTickets used={board ? Math.max(1, board.draws) : 0} />
-            <div className="button-row draw-actions">
-              {board?.status === 'preview' && <button className="button primary" disabled={busy || locked} onClick={onStart}>이 판으로 시작</button>}
-              <button className={`button ${board ? 'outline' : 'primary'}`} disabled={busy || locked || needed > 0} onClick={board ? () => setConfirming(true) : onDraw}>{board ? '마지막으로 다시 뽑기' : '빙고판 뽑기'}</button>
-            </div>
-            {board?.status === 'preview' && <p className="draw-warning">다시 뽑은 판은 바로 시작되고, 다시 바꿀 수 없어요.</p>}
-          </>}
-        </>}
-      </section>
-    </div>
+    <section className="today-board">
+      {waiting ? <p className="waiting">{today && remaining(today.opensAt - now)} 후에 새 빙고판을 만들 수 있어요.</p> : <>
+        {choosing && <div className="draw-panel">
+          <SizePicker size={selectedSize} count={snapshot.candidateCount} onSize={selectSize} disabled={busy || locked} />
+          {needed > 0 && <div className="shortage"><span>후보가 <strong>{needed}개</strong> 더 필요해요.</span><button className="text-button" type="button" onClick={onCandidates}>후보 추가하기</button></div>}
+          {locked && <p className="waiting">오늘 판이 마감됐어요.</p>}
+          <div className="button-row draw-actions">
+            <button className={`button ${board ? 'outline' : 'primary'} draw-button`} aria-label={`${drawLabel}, 남은 뽑기 ${left}번`}
+              disabled={busy || locked || needed > 0} onClick={board ? () => setConfirming(true) : onDraw}>
+              {drawLabel}<TicketCount left={left} />
+            </button>
+            {board?.status === 'preview' && <button className="button primary" disabled={busy || locked} onClick={onStart}>이 판으로 시작</button>}
+          </div>
+          {board?.status === 'preview' && <p className="draw-warning">다시 뽑은 판은 바로 시작되고, 다시 바꿀 수 없어요.</p>}
+        </div>}
+        {board && <BoardPanel board={board} look={look} progress={snapshot.progress} spin={spin} kakaoKey={kakaoKey} busy={busy || locked} onCheck={board.status === 'active' ? onCheck : undefined} notify={notify} />}
+      </>}
+    </section>
   </main>;
 }
 
