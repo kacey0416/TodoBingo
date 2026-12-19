@@ -1,3 +1,5 @@
+import type { Progress, Style } from './catalog';
+
 export const sizes = [3, 4, 5] as const;
 export type Size = (typeof sizes)[number];
 export type Theme = 'light' | 'dark';
@@ -7,7 +9,11 @@ export type ClockSettings = { zone: string; cutoff: string };
 export type DayWindow = { date: string; opensAt: number; closesAt: number };
 export type Candidate = { id: string; title: string };
 export type Category = { id: string; name: string; items: Candidate[] };
-export type Cell = { title: string; checked: boolean };
+export const stamps = ['star', 'smile', 'round', 'flower'] as const;
+export type Stamp = (typeof stamps)[number];
+// Reserve 0–9999 for saved impressions that use the original placement grid.
+export const inkSeedRange = { min: 10_000, maxExclusive: 1_000_010_000 };
+export type Cell = { title: string; checked: boolean; stamp?: Stamp; inkSeed?: number };
 export type Board = {
   date: string;
   size: Size;
@@ -22,7 +28,8 @@ export type SessionInfo = { local: boolean; dev?: boolean; user: { email: string
 export type Snapshot = {
   stage: Stage;
   theme: Theme;
-  boardColors: BoardColors | null;
+  style: Style;
+  progress: Progress;
   clock: ClockSettings | null;
   pending: ClockSettings | null;
   today: DayWindow | null;

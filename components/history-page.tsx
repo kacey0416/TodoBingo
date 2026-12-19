@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Download, Flame, Sparkles, X } from 'lucide-react';
 import { api, displayDate } from '@/lib/client';
-import type { Board, BoardColors, HistoryDay } from '@/lib/model';
-import { downloadImage, makeImage } from '@/lib/share-image';
-import { BoardPoster } from './board-poster';
+import type { Look } from '@/lib/catalog';
+import type { Board, HistoryDay } from '@/lib/model';
+import { boardImage } from '@/lib/board-image';
+import { downloadImage } from '@/lib/share-image';
+import { BoardView } from './board-view';
 import { CountUp, message, Tilt, useIndicator } from './ui';
 import styles from './history-page.module.css';
 
@@ -14,25 +16,25 @@ const weekday = new Intl.DateTimeFormat('ko-KR', { weekday: 'short', timeZone: '
 const dayOf = (date: string) => Number(date.slice(8, 10));
 const weekdayOf = (date: string) => weekday.format(new Date(`${date}T12:00:00Z`));
 
-function useSave(colors: BoardColors | undefined, notify: (text: string) => void) {
+function useSave(look: Look | undefined, notify: (text: string) => void) {
   const [saving, setSaving] = useState<string | null>(null);
   const save = useCallback(async (board: Board) => {
     setSaving(board.date);
     try {
-      downloadImage(await makeImage(board, colors), board.date);
+      downloadImage(await boardImage(board, look), board.date);
       notify('빙고판 이미지를 저장했어요.');
     } catch (error) { notify(message(error)); }
     finally { setSaving(null); }
-  }, [colors, notify]);
+  }, [look, notify]);
   return { saving, save };
 }
 
-function Lightbox({ boards, index, colors, onIndex, onClose, notify }: {
-  boards: Board[]; index: number; colors?: BoardColors;
+function Lightbox({ boards, index, look, onIndex, onClose, notify }: {
+  boards: Board[]; index: number; look?: Look;
   onIndex: (index: number) => void; onClose: () => void; notify: (text: string) => void;
 }) {
   const board = boards[index];
-  const { saving, save } = useSave(colors, notify);
+  const { saving, save } = useSave(look, notify);
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -54,7 +56,7 @@ function Lightbox({ boards, index, colors, onIndex, onClose, notify }: {
     <button ref={close} type="button" className={styles.lightboxClose} onClick={onClose} aria-label="닫기"><X size={20} /></button>
     <button type="button" className={`${styles.lightboxNav} ${styles.prev}`} onClick={() => onIndex(index - 1)} disabled={index === 0} aria-label="이전 빙고판"><ChevronLeft size={22} /></button>
     <figure className={styles.lightboxFigure} key={board.date}>
-      <Tilt max={6}><BoardPoster board={board} colors={colors} /></Tilt>
+      <Tilt max={6}><BoardView board={board} look={look} /></Tilt>
       <figcaption className={styles.lightboxCaption}>
         <div>
           <time dateTime={board.date}>{displayDate(board.date)}</time>
@@ -73,8 +75,8 @@ function Lightbox({ boards, index, colors, onIndex, onClose, notify }: {
   </div>;
 }
 
-function Carousel({ boards, colors, active, setActive, onOpen }: {
-  boards: Board[]; colors?: BoardColors; active: number; setActive: (index: number) => void; onOpen: (index: number) => void;
+function Carousel({ boards, look, active, setActive, onOpen }: {
+  boards: Board[]; look?: Look; active: number; setActive: (index: number) => void; onOpen: (index: number) => void;
 }) {
   const track = useRef<HTMLOListElement>(null);
   const frame = useRef(0);
@@ -138,7 +140,7 @@ function Carousel({ boards, colors, active, setActive, onOpen }: {
         <button type="button" className={styles.slideButton} tabIndex={-1}
           aria-label={`${displayDate(board.date)} 빙고판 ${index === active ? '크게 보기' : '보기'}`}
           onClick={() => index === active ? onOpen(index) : scrollTo(index)}>
-          <BoardPoster board={board} colors={colors} />
+          <BoardView board={board} look={look} />
         </button>
       </li>)}
     </ol>
@@ -153,11 +155,11 @@ function Carousel({ boards, colors, active, setActive, onOpen }: {
   </div>;
 }
 
-function Grid({ boards, colors, onOpen }: { boards: Board[]; colors?: BoardColors; onOpen: (index: number) => void }) {
+function Grid({ boards, look, onOpen }: { boards: Board[]; look?: Look; onOpen: (index: number) => void }) {
   return <ol className={styles.grid}>
     {boards.map((board, index) => <li key={board.date} style={{ '--i': index } as CSSProperties}>
       <button type="button" className={styles.card} onClick={() => onOpen(index)} aria-label={`${displayDate(board.date)} 빙고판 크게 보기`}>
-        <Tilt max={8}><BoardPoster board={board} colors={colors} /></Tilt>
+        <Tilt max={8}><BoardView board={board} look={look} /></Tilt>
       </button>
       <div className={styles.cardMeta}>
         <time dateTime={board.date}>{displayDate(board.date, true)}</time>
@@ -174,7 +176,7 @@ function RecordSummary({ streak, points }: { streak: number; points: number }) {
   </dl>;
 }
 
-export function HistoryPage({ streak, points, today, colors, notify }: { streak: number; points: number; today?: string; colors?: BoardColors; notify: (text: string) => void }) {
+export function HistoryPage({ streak, points, today, look, notify }: { streak: number; points: number; today?: string; look?: Look; notify: (text: string) => void }) {
   const [result, setResult] = useState<{ days: HistoryDay[]; date?: string; request: number } | null>(null);
   const [problem, setProblem] = useState<{ text: string; date?: string; request: number } | null>(null);
   const [request, setRequest] = useState(0);
@@ -242,11 +244,11 @@ export function HistoryPage({ streak, points, today, colors, notify }: { streak:
         </ol>
         {!boards.length ? <p className={styles.notice}>지난 7일 동안 마감된 빙고판이 없어요.</p>
           : layout === 'carousel'
-            ? <Carousel key="carousel" boards={boards} colors={colors} active={current} setActive={setActive} onOpen={setOpen} />
-            : <Grid boards={boards} colors={colors} onOpen={setOpen} />}
+            ? <Carousel key="carousel" boards={boards} look={look} active={current} setActive={setActive} onOpen={setOpen} />
+            : <Grid boards={boards} look={look} onOpen={setOpen} />}
       </>}
 
-    {open !== null && boards[open] && <Lightbox boards={boards} index={open} colors={colors} notify={notify}
+    {open !== null && boards[open] && <Lightbox boards={boards} index={open} look={look} notify={notify}
       onIndex={(index) => { setOpen(index); setActive(index); }} onClose={closeLightbox} />}
   </main>;
 }
